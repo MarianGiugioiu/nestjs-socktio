@@ -7,6 +7,7 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { v4 as uuidv4 } from 'uuid';
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
   const binaryString = Buffer.from(base64, 'base64').toString('binary');
@@ -31,7 +32,12 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     name?: string,
     publicKey?: string
   }> = {};
-  private rooms: Record<string, string[]> = {};
+  private rooms: Record<string, {
+    id: string,
+    admin: string,
+    name: string,
+    participants: string[]
+  }> = {};
 
   afterInit(server: Server) {
     console.log('Socket server initialized');
@@ -39,18 +45,22 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
 
   handleConnection(client: Socket) {
     console.log(`Client connected: ${client.id}`);
-    this.users[client.id] = {name: ''};
+    this.users[client.id] = { name: '' };
+    client.emit('userConnected', client.id);
   }
 
   handleDisconnect(client: Socket) {
     console.log(`Client disconnected: ${client.id}`);
     delete this.users[client.id];
     for (let room in this.rooms) {
-      if (this.rooms[room].includes(client.id)) {
-
-        this.rooms[room] = this.rooms[room].filter((id) => id !== client.id);
+      if (this.rooms[room].participants.includes(client.id)) {
+        this.rooms[room].participants = this.rooms[room].participants.filter((id) => id !== client.id);
+        client.to(room).emit('participantLeft', client.id);
+        client.leave(room);
+        if (this.rooms[room].participants.length === 0) {
+          delete this.rooms[room];
+        }
       }
-      client.leave(room);
     }
   }
 
@@ -62,30 +72,45 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('changeName')
   changeName(client: Socket, name: string) {
     this.users[client.id].name = name;
-    Object.values(this.rooms).forEach(room => {
-      if (room.includes(client.id)) {
-        client.to(room).emit('updateName', {id: client.id, name});
+    Object.keys(this.rooms).forEach(key => {
+      const room = this.rooms[key];
+      if (room.participants.includes(client.id)) {
+        client.to(key).emit('updateName', { id: client.id, name });
       }
     })
   }
 
+  @SubscribeMessage('createRoom')
+  handleCreateRoom(client: Socket, room: string): void {
+    const roomId = uuidv4();
+    this.rooms[roomId] = {
+      id: roomId,
+      admin: client.id,
+      name: room,
+      participants: [client.id]
+    };
+
+    client.join(roomId);
+    const participant = {
+      ...this.users[client.id],
+      id: client.id
+    }
+    client.emit('createdRoom', { room: this.rooms[roomId], participant });
+  }
+
   // Join a room
   @SubscribeMessage('joinRoom')
-  handleJoinRoom(client: Socket, room: string): void {
-    // If the room doesn't exist, create it
-    if (!this.rooms[room]) {
-      this.rooms[room] = [];
+  handleJoinRoom(client: Socket, roomId: string): void {
+    if (!this.rooms[roomId]) {
+      client.emit('roomNotFound');
+      return;
     }
 
-    // Add the new client to the room
-    this.rooms[room].push(client.id);
+    this.rooms[roomId].participants.push(client.id);
+    client.join(roomId);
 
-    // Join the room in Socket.IO
-    client.join(room);
-
-    // Notify the rest of the room about the new client
     const participants = [];
-    this.rooms[room].forEach(item => {
+    this.rooms[roomId].participants.forEach(item => {
       participants.push({
         ...this.users[item],
         id: item
@@ -95,38 +120,38 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       ...this.users[client.id],
       id: client.id
     }
-    
-    client.emit('joinedRoom', { id: client.id, participants });
-    client.to(room).emit('participantEntered', newParticipant);
+
+    client.emit('joinedRoom', { room: this.rooms[roomId], participants });
+    client.to(roomId).emit('participantEntered', newParticipant);
   }
 
   // Leave a room
   @SubscribeMessage('leaveRoom')
-  handleLeaveRoom(client: Socket, room: string): void {
+  handleLeaveRoom(client: Socket, roomId: string): void {
     // Remove the client from the room
-    this.rooms[room] = this.rooms[room].filter((id) => id !== client.id);
+    this.rooms[roomId].participants = this.rooms[roomId].participants.filter((id) => id !== client.id);
 
     // Notify the room about the client leaving
-    client.to(room).emit('participantLeft', client.id);
+    client.to(roomId).emit('participantLeft', client.id);
 
     // If the room is empty, delete it
-    if (this.rooms[room].length === 0) {
-      delete this.rooms[room];
+    if (this.rooms[roomId].participants.length === 0) {
+      delete this.rooms[roomId];
     }
 
-    client.leave(room);
+    client.leave(roomId);
   }
 
   // Broadcast message to a room
   @SubscribeMessage('sendMessage')
-  handleSendMessage(client: Socket, { room, encryptedMessages }: { room: string, encryptedMessages: Record<string, string> }): void {
+  handleSendMessage(client: Socket, { room, encryptedMessages, timestamp }: { room: string, encryptedMessages: Record<string, string>, timestamp: number }): void {
     // encryptedMessages is an object where the key is the recipient's socket ID and the value is the encrypted message
     if (this.rooms[room]) {
       // Send the encrypted message to each recipient in the room
-      this.rooms[room].forEach((recipientId) => {
+      this.rooms[room].participants.forEach((recipientId) => {
         const encryptedMessage = encryptedMessages[recipientId];
         if (encryptedMessage) {
-          this.server.to(recipientId).emit('receiveMessage', { from: client.id, message: encryptedMessage });
+          this.server.to(recipientId).emit('receiveMessage', { from: client.id, message: encryptedMessage, timestamp });
         }
       });
     }
