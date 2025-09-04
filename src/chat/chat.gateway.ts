@@ -21,7 +21,7 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 
 @WebSocketGateway({
   cors: {
-    origin: 'http://localhost:3000', // Allow requests from your React app
+    origin: 'http://localhost:8100', // Allow requests from your React app
     methods: ['GET', 'POST'],
     credentials: true,
   },

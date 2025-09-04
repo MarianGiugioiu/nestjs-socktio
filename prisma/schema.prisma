@@ -22,8 +22,10 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  bookmarks Bookmark[]
-
+  bookmarks            Bookmark[]
+  chatRoomsAdmin       ChatRoom[] @relation("ChatRoomAdmin")
+  chatRoomsParticipant ChatRoom[] @relation("ChatRoomParticipant")
+  messages             Message[]
   @@map("users")
 }
 
@@ -39,4 +41,31 @@ model Bookmark {
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("bookmarks")
+}
+
+model ChatRoom {
+  id           Int      @id @default(autoincrement())
+  name         String
+  adminId      Int
+  admin        User     @relation("ChatRoomAdmin", fields: [adminId], references: [id], onDelete: Cascade)
+  participants User[]   @relation("ChatRoomParticipant")
+  messages     Message[]
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("chat_rooms")
+}
+model Message {
+  id        Int      @id @default(autoincrement())
+  content   String
+  senderId  Int
+  sender    User   @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chatRoomId Int
+  chatRoom   ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+
+  @@map("messages")
 }

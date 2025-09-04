@@ -6,7 +6,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
   app.enableCors({
-    origin: 'http://localhost:3000', // Replace with the URL of your React app
+    origin: 'http://localhost:8100', // Replace with the URL of your React app
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });
